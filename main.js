@@ -28,7 +28,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 400);
-scene.fog = new THREE.FogExp2(0xf5cfa5, 0.0045);
+scene.fog = new THREE.FogExp2(0xf5cfa5, 0.0034);
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
@@ -55,7 +55,13 @@ const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
   uniforms: { top: { value: new THREE.Color("#7fb2dd") }, mid: { value: new THREE.Color("#ffe3c2") }, bot: { value: new THREE.Color("#f5cfa5") } },
   vertexShader: "varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
-  fragmentShader: "uniform vec3 top; uniform vec3 mid; uniform vec3 bot; varying vec3 vP; void main(){ float h=normalize(vP).y; vec3 c=h>0.12? mix(mid,top,smoothstep(0.12,0.65,h)) : mix(bot,mid,smoothstep(-0.08,0.12,h)); gl_FragColor=vec4(c,1.0); }",
+  fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bot; varying vec3 vP;
+float hs(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+vec2(1,1)),f.x),f.y); }
+void main(){ vec3 d=normalize(vP); float h=d.y; vec3 c=h>0.12? mix(mid,top,smoothstep(0.12,0.65,h)) : mix(bot,mid,smoothstep(-0.08,0.12,h));
+ vec2 uv=d.xz/(h+0.35)*1.4; float cl=vn(uv*vec2(1.2,3.4))*0.55+vn(uv*vec2(2.6,7.5)+4.0)*0.3+vn(uv*vec2(6.0,15.0))*0.15;
+ float m=smoothstep(0.52,0.78,cl)*smoothstep(0.03,0.2,h)*(1.0-smoothstep(0.55,0.95,h));
+ vec3 cc=mix(mid,vec3(1.0),0.55); c=mix(c,cc,m*0.7); gl_FragColor=vec4(c,1.0); }`,
 });
 scene.add(new THREE.Mesh(new THREE.SphereGeometry(320, 32, 18), skyMat));
 const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(9, 32),
@@ -82,14 +88,21 @@ scene.add(new THREE.Points(starGeo, starMat));
 
 /* ---------- the crater bowl ---------- */
 const RIM_R = 46, FLOOR_R = 34;
+function ridged(x, z) { return 1 - Math.abs(coherentNoise(x, z) * 2 - 1); }
 function groundH(x, z) {
   const r = Math.hypot(x, z);
-  const rim = smooth(FLOOR_R, RIM_R + 16, r);
+  const ang = Math.atan2(z, x);
+  const rim = smooth(FLOOR_R - 2, RIM_R + 16, r);
+  const wallMask = smooth(FLOOR_R, FLOOR_R + 8, r) * (1 - smooth(RIM_R + 14, RIM_R + 24, r));
   const ridge = fbm(x * 0.08, z * 0.08) * 4.2 * smooth(FLOOR_R - 4, RIM_R, r);
-  const lakeBasin = smooth(17, 22, r); /* flat bed under Lake Magadi */
+  /* gullies run down the wall; slumped benches step across it */
+  const gully = (ridged(ang * 9 + 3, r * 0.045) * 0.65 + ridged(ang * 23, r * 0.09) * 0.35 - 0.5) * 6.5 * wallMask;
+  const bench = Math.sin(r * 0.55 + fbm(x * 0.05, z * 0.05) * 6) * 0.55 * wallMask;
+  const lakeBasin = smooth(17, 22, r);
   const floorN = (fbm(x * 0.22 + 9, z * 0.22) - 0.5) * 0.55 * (1 - smooth(FLOOR_R - 8, FLOOR_R, r)) * lakeBasin;
-  const h = rim * 15 + ridge + floorN;
-  return lerp(h,7.8,1-smooth(3,6,Math.hypot(x-31,z-32.4)));
+  const outer = smooth(RIM_R + 20, RIM_R + 72, r) * 16;
+  const h = rim * 15 + ridge + gully + bench + floorN - outer;
+  return lerp(h, 7.8, 1 - smooth(3, 6, Math.hypot(x - 31, z - 32.4)));
 }
 const terrain = (() => {
   const R = 150, N = 210;
@@ -99,19 +112,32 @@ const terrain = (() => {
   const colors = new Float32Array(pos.count * 3);
   const cGrass = new THREE.Color("#8ba465"), cDry = new THREE.Color("#b3a06b"),
         cSand = new THREE.Color("#cbb891"), cRock = new THREE.Color("#8d7962");
+  for (let i = 0; i < pos.count; i++) pos.setY(i, groundH(pos.getX(i), pos.getZ(i)));
+  g.computeVertexNormals();
+  const nrm = g.attributes.normal;
+  const cForest = new THREE.Color("#46602f"), cForest2 = new THREE.Color("#5a7236"), cSalt = new THREE.Color("#e6dcc4"), cMud = new THREE.Color("#8a7a5c");
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     const r = Math.hypot(x, z);
-    pos.setY(i, groundH(x, z));
+    const slope = 1 - nrm.getY(i);
     const n = fbm(x * 0.12 + 4, z * 0.12);
     let c = cGrass.clone().lerp(cDry, smooth(0.35, 0.75, n));
-    c.lerp(cSand, smooth(14, 7, Math.abs(r - 13)));   /* pale ring where the lake sits */
-    c.lerp(cRock, smooth(FLOOR_R + 6, RIM_R + 14, r) * 0.8);  /* rocky rim walls */
-    const shade = 0.9 + fbm(x * 0.35, z * 0.35) * 0.2;
+    const q = Math.hypot(x / 13.8, z / 11);
+    c.lerp(cSand, smooth(1.9, 1.15, q) * 0.55);
+    c.lerp(cMud, smooth(1.3, 1.08, q) * 0.8);
+    c.lerp(cSalt, smooth(1.12, 1.0, q));
+    /* forest drapes the upper wall in patches, rock shows where it is steep */
+    const forestN = fbm(x * 0.07 + 20, z * 0.07 - 7);
+    const forest = smooth(FLOOR_R + 3, RIM_R + 2, r) * (1 - smooth(RIM_R + 16, RIM_R + 30, r)) * smooth(0.38, 0.62, forestN);
+    c.lerp(cForest.clone().lerp(cForest2, fbm(x * 0.5, z * 0.5)), forest * (1 - smooth(0.25, 0.5, slope)) * 0.95);
+    c.lerp(cRock, smooth(0.18, 0.5, slope) * 0.85);
+    const crest = smooth(RIM_R + 10, RIM_R + 24, r);
+    c.lerp(cDry, crest * 0.5);
+    const streak = 0.9 + ridged(Math.atan2(z, x) * 30, r * 0.05) * 0.2;
+    const shade = (0.82 + fbm(x * 0.35, z * 0.35) * 0.3) * (r > FLOOR_R ? streak : 1) * (0.94 + fbm(x * 1.7, z * 1.7) * 0.12);
     colors[i * 3] = c.r * shade; colors[i * 3 + 1] = c.g * shade; colors[i * 3 + 2] = c.b * shade;
   }
   g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  g.computeVertexNormals();
   const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
     vertexColors: true, flatShading: false, roughness: 1, metalness: 0,
   }));
@@ -119,8 +145,49 @@ const terrain = (() => {
   return m;
 })();
 
+/* seeded scatter: forest on the wall, grass clumps on the floor */
+let seed = 7;
+const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+const lakeQ = (x, z) => Math.hypot(x / 13.8, z / 11);
+{
+  const FN = 3600, forestGeo = new THREE.IcosahedronGeometry(1, 0);
+  const forestMesh = new THREE.InstancedMesh(forestGeo, new THREE.MeshStandardMaterial({ color: "#ffffff", flatShading: true, roughness: 1 }), FN);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
+  let n = 0, guard = 0;
+  while (n < FN && guard++ < 60000) {
+    const a = rnd() * 6.2832, r = 45 + rnd() * 13, x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (Math.hypot(x - 31, z - 32.4) < 8 || Math.hypot(x - 24, z - 44) < 17) continue;
+    const fn = fbm(x * 0.07 + 20, z * 0.07 - 7);
+    if (fn < 0.42 + rnd() * 0.12) continue;
+    const y = groundH(x, z), s0 = 0.7 + rnd() * 1.1;
+    e.set(rnd() * 3, rnd() * 6, rnd() * 3); q.setFromEuler(e);
+    m4.compose(new THREE.Vector3(x, y + s0 * 0.5, z), q, new THREE.Vector3(s0 * 1.2, s0 * (0.8 + rnd() * 0.5), s0 * 1.2));
+    forestMesh.setMatrixAt(n, m4);
+    col.set(rnd() < 0.5 ? "#3c5a2b" : "#587a3a").offsetHSL(0, 0, (rnd() - 0.5) * 0.08);
+    forestMesh.setColorAt(n, col); n++;
+  }
+  forestMesh.count = n; scene.add(forestMesh);
+
+  const GN = 5200, blade = new THREE.ConeGeometry(0.07, 0.75, 4); blade.translate(0, 0.37, 0);
+  const grass = new THREE.InstancedMesh(blade, new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1, flatShading: true }), GN * 3);
+  let gi = 0; guard = 0;
+  while (gi < GN * 3 && guard++ < 80000) {
+    const a = rnd() * 6.2832, r = 3 + Math.sqrt(rnd()) * 36, cx = Math.cos(a) * r, cz = Math.sin(a) * r;
+    if (lakeQ(cx, cz) < 1.12 || Math.hypot(cx - 31, cz - 32.4) < 4) continue;
+    const dry = fbm(cx * 0.12 + 4, cz * 0.12) > 0.55;
+    for (let k = 0; k < 3 && gi < GN * 3; k++) {
+      const x = cx + (rnd() - 0.5) * 0.7, z = cz + (rnd() - 0.5) * 0.7, y = groundH(x, z), sc = 0.7 + rnd() * 1.1;
+      e.set((rnd() - 0.5) * 0.4, rnd() * 6, (rnd() - 0.5) * 0.5); q.setFromEuler(e);
+      m4.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sc, sc * (0.8 + rnd() * 0.9), sc));
+      grass.setMatrixAt(gi, m4);
+      col.set(dry ? (rnd() < 0.5 ? "#b9a56a" : "#9a8a52") : (rnd() < 0.5 ? "#7f9a52" : "#a3b56a")); grass.setColorAt(gi, col); gi++;
+    }
+  }
+  grass.count = gi; scene.add(grass);
+}
+
 /* Lake Magadi: shallow soda disc, pink when the flamingos are home */
-const lakeMat = new THREE.MeshStandardMaterial({ color: "#9fc4c2", roughness: 0.3, metalness: 0.05, flatShading: true });
+const lakeMat = new THREE.MeshStandardMaterial({ color: "#9fc4c2", roughness: 0.18, metalness: 0.1, transparent: true, depthWrite: false });
 const lakeGeometry = new THREE.CircleGeometry(11,96);
 for(let i=1;i<lakeGeometry.attributes.position.count;i++) {
   const x=lakeGeometry.attributes.position.getX(i),y=lakeGeometry.attributes.position.getY(i);
@@ -133,13 +200,17 @@ lakeMat.onBeforeCompile = shader => {
   shader.vertexShader='varying vec3 lakePoint;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n lakePoint=position;');
   shader.fragmentShader='uniform float lakeTime; varying vec3 lakePoint;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
     float w=sin(lakePoint.x*4.0+sin(lakePoint.y*1.2+lakeTime*.3)*.8)+sin(lakePoint.y*7.0-lakeTime*.5);
-    diffuseColor.rgb *= .94 + .06*sin(lakePoint.y*2.0+lakePoint.x*.2);
-    diffuseColor.rgb += vec3(.10,.11,.10)*smoothstep(1.78,1.98,w);
+    float rr=length(lakePoint.xy)/11.0;
+    diffuseColor.rgb *= mix(.78,1.06,smoothstep(.2,.95,rr));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.90,.88,.80), smoothstep(.80,.97,rr)*.75);
+    diffuseColor.rgb += vec3(.08,.10,.10)*smoothstep(1.6,1.98,w)*(1.0-smoothstep(.7,.95,rr));
+    diffuseColor.a *= smoothstep(1.03,.9,rr)*.92;
   `);
 };
 const lake = new THREE.Mesh(lakeGeometry, lakeMat);
 lake.rotation.x = -Math.PI / 2;
-lake.position.set(0, 0.12, 0);
+lake.position.set(0, 0.1, 0);
+lake.renderOrder = 0;
 lake.scale.set(1.25, 1, 0.8);
 scene.add(lake);
 
@@ -175,6 +246,12 @@ function acacia(x, z, s) {
                  [26, -10, 1.25], [12, -22, 1.05], [-8, -26, 1.15], [30, 2, 0.9], [-30, -8, 1.0],
                  [4, -18, 0.8], [18, -2, 0.85], [-4, 26, 1.0], [-18, 8, 0.75]];
   for (const [x, z, s] of spots) acacia(x, z, s);
+  let placed = 0, tg = 0;
+  while (placed < 26 && tg++ < 400) {
+    const a = rnd() * 6.2832, r = 9 + rnd() * 26, x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (lakeQ(x, z) < 1.5 || Math.hypot(x - 31, z - 32.4) < 6) continue;
+    acacia(x, z, 0.7 + rnd() * 0.7); placed++;
+  }
 }
 scene.add(trees);
 
@@ -339,9 +416,11 @@ const herdMat = new THREE.MeshStandardMaterial({ color: "#5d5148", flatShading: 
 const herdMat2 = new THREE.MeshStandardMaterial({ color: "#6e6152", flatShading: false, roughness: 1, transparent: true });
 const herdDark = new THREE.MeshStandardMaterial({ color: "#3e362f", flatShading: false, roughness: 1, transparent: true });
 const herds = [];
-for (let i = 0; i < 26; i++) {
-  const a = vnoise(i, 3) * 6.28, r = 16 + vnoise(i, 7) * 16;
-  const x = Math.cos(a) * r, z = Math.sin(a) * r;
+const herdCenters = [[-24, 8], [-10, -24], [14, -26], [27, -6], [-16, 22], [6, 27]];
+for (let i = 0; i < 34; i++) {
+  const hc = herdCenters[i % herdCenters.length];
+  let x = hc[0] + (vnoise(i, 3) - 0.5) * 9, z = hc[1] + (vnoise(i, 7) - 0.5) * 9;
+  if (lakeQ(x, z) < 1.3) { x *= 1.5; z *= 1.5; }
   const hm = i % 2 ? herdMat2 : herdMat;
   const g = new THREE.Group();
   // sloped body: high shoulders, low rump
@@ -372,7 +451,7 @@ for (let i = 0; i < 26; i++) {
   const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.015, 0.4, 4), herdDark);
   tail.position.set(-0.58, 0.7, 0); tail.rotation.z = 0.4; g.add(tail);
   const sc = 0.85 + vnoise(i, 43) * 0.4;
-  g.scale.setScalar(sc);
+  g.scale.setScalar(sc * 1.25);
   g.position.set(x, groundH(x, z), z);
   g.rotation.y = vnoise(i, 11) * 6.28;
   animalRoot.add(g);
@@ -504,30 +583,31 @@ const CHAPTERS = [
     water: "#9fc4c2", animals: 1, herds: 1, flams: 0, maasai: 0, fire: 0, birds: 0.75,
     view: { pos: [-58, 45, -36], yaw: -2.14, pitch: -0.57 },
     night: false,
-    caption: "A whole Eden, held in one crater.", whisper: "Six hundred metres down, the world begins again." },
+    caption: "Cold on the rim, the floor still in shadow.", whisper: "Woodsmoke from somewhere below. A mist that has not decided to leave." },
   { skyTop: "#8fc3e8", skyMid: "#eaf4ec", skyBot: "#d4ead2", fog: ["#cfe4c4", 0.0046],
     hemiSky: "#eaf4ec", hemiGnd: "#7d9463", hemiI: 1.0, sunC: "#fff3da", sunI: 1.75, sunPos: [30, 70, 20],
     sunDisc: ["#fff8e2", 0.85], moon: 0, stars: 0,
     water: "#9fc4c2", animals: 1, herds: 1, flams: 0, maasai: 0, fire: 0, birds: 0.75,
     view: { pos: [3, 3.8, 18], yaw: 0.43, pitch: -0.045 },
     night: false,
-    caption: "Twenty-five thousand animals share one bowl.", whisper: "Hooves, dust, grass - the bowl feeds them all." },
+    caption: "Tea-coloured dust, and wildebeest grunting like gates.", whisper: "An elephant walks into the long grass and the grass closes behind him." },
   { skyTop: "#a9c8e0", skyMid: "#fdeef0", skyBot: "#f9dbe0", fog: ["#f2d4d8", 0.0044],
     hemiSky: "#fdeef0", hemiGnd: "#9a8f7a", hemiI: 0.95, sunC: "#ffe8e0", sunI: 1.4, sunPos: [-40, 40, 40],
     sunDisc: ["#ffeef0", 0.8], moon: 0, stars: 0,
     water: "#ddb2b8", animals: 0, herds: 0, flams: 1, maasai: 0, fire: 0, birds: 0.5,
     view: { pos: [16, 2.2, 2], yaw: 1.5, pitch: -0.08 },
     night: false,
-    caption: "A lake blushing with flamingos.", whisper: "They feed with their heads upside down." },
+    caption: "Magadi smells of salt before you see it.", whisper: "Flamingos stand in their own pink, one leg each, and none of them moves." },
   { skyTop: "#060a1c", skyMid: "#101736", skyBot: "#233052", fog: ["#141b36", 0.006],
     hemiSky: "#2a3455", hemiGnd: "#0c1020", hemiI: 0.55, sunC: "#93a7d8", sunI: 0.35, sunPos: [-50, 60, 40],
     sunDisc: ["#fff2cf", 0], moon: 0.9, stars: 1,
     water: "#2c3350", animals: 0, herds: 0, flams: 0, maasai: 1, fire: 1, birds: 0,
-    view: { pos: [24, 13, 44], yaw: -0.53, pitch: -0.24 },
+    view: { pos: [24, 17, 44], yaw: -0.53, pitch: -0.33 },
     night: true,
-    caption: "The Maasai still walk the rim.", whisper: "Herds first, as it has always been." },
+    caption: "A fire on the rim, cattle bells down the slope.", whisper: "The cold comes in fast. Nobody hurries the herd for it." },
 ];
 
+CHAPTERS.forEach((c) => { c.fog[1] *= 0.72; });
 const cur = {
   skyTop: new THREE.Color(CHAPTERS[0].skyTop), skyMid: new THREE.Color(CHAPTERS[0].skyMid),
   skyBot: new THREE.Color(CHAPTERS[0].skyBot), fog: new THREE.Color(CHAPTERS[0].fog[0]),
@@ -617,9 +697,11 @@ function setChrome(on) {
   chrome.forEach((c) => c.classList.toggle("idle", !on));
   document.body.dataset.chrome = on || pinned ? "on" : "off";
 }
+let interacted = false;
+for (const ev of ["pointerdown", "keydown", "touchstart"]) addEventListener(ev, () => { interacted = true; }, { capture: true, passive: true });
 function retireSoon() {
   clearTimeout(retireTimer);
-  if (pinned) return;
+  if (pinned || !interacted) return;
   retireTimer = setTimeout(() => { if (!focusWithin) setChrome(false); }, RETIRE_MS);
 }
 function wakeChrome() { setChrome(true); retireSoon(); }
@@ -635,6 +717,15 @@ hint.addEventListener("click", () => { wakeChrome(); (dots.find((d) => d.classLi
 document.addEventListener("pointermove", (e) => {
   if (e.pointerType === "touch") return;
   if (e.clientY < TOP_ZONE || e.clientY > innerHeight - BOTTOM_ZONE) wakeChrome();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.defaultPrevented) return;
+  const t = e.target;
+  if (t && (t.closest?.("input,textarea,select,[contenteditable],dialog[open]"))) return;
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    e.preventDefault(); wakeChrome();
+    setChapter((chapter + (e.key === "ArrowRight" ? 1 : CHAPTERS.length - 1)) % CHAPTERS.length);
+  }
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !pinned) { focusWithin = false; clearTimeout(retireTimer); setChrome(false); document.activeElement?.blur?.(); }
@@ -707,6 +798,7 @@ dock.addEventListener("click", (e) => {
   if (suppressDockClick) { e.preventDefault(); e.stopPropagation(); suppressDockClick = false; }
 }, true);
 dock.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
   if (e.key === "ArrowRight") {
     e.preventDefault();
     setChapter((chapter + 1) % CHAPTERS.length);
