@@ -247,3 +247,24 @@ body.night #dock { background: none; box-shadow: none; }
 #journey-text { bottom: calc(var(--dock-bottom) + 6.2rem); }
 @media (max-height:450px) { #journey-text { bottom: calc(var(--dock-bottom) + 6rem); } }
 @media (prefers-reduced-motion: reduce) { .chrome, .hint, .orb, .dot b { transition: none !important; } body[data-chrome="off"] .hint { animation: none; } }
+
+/* ===== Short landscape: the middle stays clear for the crater ===== */
+@media (max-height: 480px) and (orientation: landscape) {
+  #masthead { top: .5rem; left: .6rem; }
+  .wordmark-small { font-size: 1.15rem; padding: .1rem .55rem .2rem; box-shadow: 2px 3px 0 var(--ink); }
+  #orbs { top: .5rem; right: .6rem; gap: .4rem; }
+  .orb { width: 44px; height: 44px; }
+  #dock { left: auto; right: .6rem; bottom: .5rem; transform: none; width: auto; gap: .35rem; }
+  #dock.idle { transform: translateY(10px); }
+  .dot b { width: 44px; height: 44px; }
+  .dot .ink-icon { width: 24px; height: 24px; }
+  .dot span, .dot.active span { font-size: .875rem; padding: 0 4px; }
+  #journey-text {
+    left: .6rem; right: auto; bottom: .5rem; transform: none;
+    width: min(calc(100vw - 15.5rem), 26rem); padding: .3rem .35rem;
+  }
+  #caption { font-size: 1.05rem; line-height: 1.15; padding: .1rem .5rem; }
+  #whisper { font-size: .9rem; line-height: 1.15; padding: .1rem .5rem; }
+  .hint { left: auto; right: .6rem; margin-left: 0; bottom: .5rem; width: 48px; height: 48px; }
+}
+.hint { min-width: 44px; min-height: 44px; }
