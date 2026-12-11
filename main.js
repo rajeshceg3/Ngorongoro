@@ -836,7 +836,7 @@ window.__soundscape = soundscape;
 /* ---------- loop ---------- */
 const clock = new THREE.Clock();
 function tick() {
-  const rawDt = clock.getDelta();
+  const rawDt = Math.max(0, clock.getDelta());
   const dt = Math.min(rawDt, 0.05);
   const t = clock.elapsedTime;
   lakeTime.value = reduceMotion ? 0 : t;
